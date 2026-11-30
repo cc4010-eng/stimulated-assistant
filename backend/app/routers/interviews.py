@@ -8,6 +8,7 @@ from app.clock import Clock, get_clock
 from app.db import get_db
 from app.interview.engine import InterviewEngine, InvalidAction
 from app.interview.policy import FollowUpPolicy, get_followup_policy
+from app.interview.replay import NotReplayable, replay
 from app.models import Interview, InterviewEvent, Material, Moment
 from app.schemas import (
     ApproveIn,
@@ -16,6 +17,7 @@ from app.schemas import (
     InterviewOut,
     ModeIn,
     MomentOut,
+    ReplayOut,
     TextIn,
     TurnOut,
 )
@@ -162,3 +164,16 @@ def end(engine: InterviewEngine = Depends(get_engine)) -> InterviewOut:
 @router.get("/interviews/{interview_id}/events", response_model=list[InterviewEventOut])
 def list_events(engine: InterviewEngine = Depends(get_engine)) -> list[InterviewEvent]:
     return engine.interview.events
+
+
+@router.post("/interviews/{interview_id}/replay", response_model=ReplayOut)
+def replay_interview(
+    engine: InterviewEngine = Depends(get_engine),
+    db: Session = Depends(get_db),
+    policy: FollowUpPolicy = Depends(get_followup_policy),
+) -> ReplayOut:
+    try:
+        result = replay(db, engine.interview, policy)
+    except NotReplayable as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    return ReplayOut.model_validate(result, from_attributes=True)

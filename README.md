@@ -22,6 +22,10 @@ Early build. What works today:
   only suggests. The mode can change mid-interview.
 - Interview rules enforced in code: follow-up limit, time budget split across
   the remaining moments, no leading wording, no repeated question
+- Decision log: every action and decision in an interview, in order, with the
+  numbers behind it. A finished interview can be replayed through the current
+  engine and compared with the recording, to see whether a change to the
+  rules or the policy would have altered any decision.
 - Coding: a codebook per study, suggested codes on each answer, review by the
   researcher, and a CSV export of accepted codings. Low-confidence suggestions
   wait for review; nothing the researcher decided is overwritten on a re-run.

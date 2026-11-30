@@ -128,12 +128,20 @@ export function ControlPanel({ interview, elapsed, busy, onAction }: Props) {
       {finished ? (
         <div className="flex flex-col gap-3 rounded-lg border bg-white p-4 text-sm">
           <p>Interview finished: {String(interview.finished_reason).replaceAll("_", " ")}.</p>
-          <Link
-            href={`/interviews/${interview.id}/coding`}
-            className="self-start rounded-md bg-blue-700 px-3 py-2 font-semibold text-white hover:bg-blue-800"
-          >
-            Code the answers
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href={`/interviews/${interview.id}/coding`}
+              className="rounded-md bg-blue-700 px-3 py-2 font-semibold text-white hover:bg-blue-800"
+            >
+              Code the answers
+            </Link>
+            <Link
+              href={`/interviews/${interview.id}/log`}
+              className="rounded-md border px-3 py-2 font-semibold hover:bg-stone-100"
+            >
+              Decision log
+            </Link>
+          </div>
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">

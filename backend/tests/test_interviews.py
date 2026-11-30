@@ -1,87 +1,6 @@
-from datetime import UTC, datetime, timedelta
-
-import pytest
-
-from app.clock import get_clock
-from app.interview.policy import FollowUpProposal, get_followup_policy
 from app.main import app
 from app.storage import LocalStorage, get_storage
-
-LONG = "It was a routine part of the lesson and I just moved to the next example as planned."
-WORRIED = "I let it go for now since I was worried he would stop talking if I corrected him."
-
-
-class FakeClock:
-    def __init__(self):
-        self.current = datetime(2026, 1, 1, 9, 0, tzinfo=UTC)
-
-    def now(self):
-        return self.current
-
-    def advance(self, seconds):
-        self.current += timedelta(seconds=seconds)
-
-
-class ScriptedPolicy:
-    """Proposes the given follow-ups in order, then nothing."""
-
-    def __init__(self, *questions):
-        self.questions = list(questions)
-
-    def propose(self, answer, moment_question):
-        if self.questions:
-            return FollowUpProposal(self.questions.pop(0), "scripted")
-        return FollowUpProposal(None, "script finished")
-
-
-@pytest.fixture
-def clock():
-    fake = FakeClock()
-    app.dependency_overrides[get_clock] = lambda: fake
-    return fake
-
-
-@pytest.fixture
-def material_id(client, tmp_path):
-    app.dependency_overrides[get_storage] = lambda: LocalStorage(str(tmp_path))
-    study_id = client.post("/studies", json={"title": "Pilot"}).json()["id"]
-    material = client.post(
-        f"/studies/{study_id}/materials", files={"file": ("lesson.m4a", b"audio", "audio/mp4")}
-    ).json()
-    for timestamp_ms, question in [
-        (2000, "Why did you open with this comparison?"),
-        (9100, "You paused here. What did you notice?"),
-        (14000, "What made you call on Lin?"),
-    ]:
-        client.post(
-            f"/materials/{material['id']}/moments",
-            json={"timestamp_ms": timestamp_ms, "question": question},
-        )
-    return material["id"]
-
-
-def use_policy(policy):
-    app.dependency_overrides[get_followup_policy] = lambda: policy
-
-
-def start(client, material_id, **options):
-    response = client.post(f"/materials/{material_id}/interviews", json=options)
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-def act(client, interview, action, **body):
-    response = client.post(f"/interviews/{interview['id']}/{action}", json=body or None)
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-def events(client, interview):
-    return client.get(f"/interviews/{interview['id']}/events").json()
-
-
-def spoken(interview):
-    return [(turn["speaker"], turn["text"]) for turn in interview["turns"]]
+from tests.helpers import LONG, WORRIED, ScriptedPolicy, act, events, spoken, start, use_policy
 
 
 def test_ai_leads_runs_through_every_moment(client, material_id, clock):
@@ -285,17 +204,25 @@ def test_event_log_tells_the_whole_story(client, material_id, clock):
         "started",
         "moment_opened",
         "question_proposed",
+        "action",
         "question_approved",
         "question_asked",
+        "action",
         "answer_received",
         "followup_decided",
         "moment_closed",
         "moment_opened",
         "question_proposed",
+        "action",
         "moment_closed",
         "finished",
     ]
-    assert log[7]["detail"] == {
+    assert [e["detail"]["name"] for e in log if e["type"] == "action"] == [
+        "approve",
+        "answer",
+        "end",
+    ]
+    assert log[9]["detail"] == {
         "moment_id": log[1]["detail"]["moment_id"],
         "reason": "nothing_to_follow_up",
         "seconds": 40,

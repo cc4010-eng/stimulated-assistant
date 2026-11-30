@@ -197,3 +197,16 @@ class CodingSummary(BaseModel):
     interview_id: str
     needs_review: int
     turns: list[CodedTurn]
+
+
+class ReplayDifference(BaseModel):
+    position: int
+    recorded: dict | None
+    replayed: dict | None
+
+
+class ReplayOut(BaseModel):
+    matches: bool
+    recorded_events: int
+    replayed_events: int
+    first_difference: ReplayDifference | None

@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -34,29 +35,44 @@ class InterviewEngine:
     """
 
     def __init__(
-        self, db: Session, interview: Interview, policy: FollowUpPolicy, clock: Clock
+        self,
+        db: Session | None,
+        interview: Interview,
+        policy: FollowUpPolicy,
+        clock: Clock,
+        moments: list[Moment] | None = None,
     ) -> None:
         self.db = db
         self.interview = interview
         self.policy = policy
         self.clock = clock
-        self._moments: list[Moment] | None = None
+        # Passed in when replaying, so the run does not depend on what the
+        # moment list looks like in the database today.
+        self._moments = moments
+        # One reading of the clock per action. Everything the action decides
+        # and logs uses this instant, so a replay that sets the clock to the
+        # recorded time of each action sees exactly the same numbers.
+        self._at: datetime | None = None
 
     # --- actions -----------------------------------------------------------
 
     def start(self) -> None:
+        self._begin()
         interview = self.interview
-        interview.started_at = self.clock.now()
+        interview.started_at = self._now()
         self._log(
             "started",
             mode=interview.mode,
             budget_seconds=interview.budget_seconds,
+            max_followups=interview.max_followups,
             moments=len(self.moments),
         )
         self._open_moment()
 
     def answer(self, text: str) -> None:
+        self._begin()
         self._require("awaiting_answer")
+        self._log("action", name="answer", text=text)
         self._add_turn("participant", text)
         self._log("answer_received", words=len(text.split()))
 
@@ -82,7 +98,9 @@ class InterviewEngine:
             self._open_moment()
 
     def approve(self, text: str | None = None) -> None:
+        self._begin()
         self._require("awaiting_approval")
+        self._log("action", name="approve", text=text)
         proposed = self.interview.pending_text or ""
         question = text.strip() if text and text.strip() else proposed
         edited = question != proposed
@@ -90,7 +108,9 @@ class InterviewEngine:
         self._ask("ai", question, self.interview.pending_kind or "followup")
 
     def skip(self) -> None:
+        self._begin()
         self._require("awaiting_approval")
+        self._log("action", name="skip")
         self._log(
             "question_skipped",
             kind=self.interview.pending_kind,
@@ -101,28 +121,36 @@ class InterviewEngine:
 
     def expire(self) -> None:
         """Approval did not come in time, so the AI stays silent."""
+        self._begin()
         self._require("awaiting_approval")
+        self._log("action", name="expire")
         self._log("approval_timed_out", question=self.interview.pending_text)
         self._clear_unsaid()
         self.interview.state = "researcher_turn"
 
     def say(self, text: str) -> None:
         """The researcher asks their own question."""
+        self._begin()
         self._require("awaiting_approval", "researcher_turn")
+        self._log("action", name="say", text=text)
         if self.interview.pending_text:
             self._log("question_replaced", question=self.interview.pending_text)
         self._ask("researcher", text, "researcher")
 
     def next_moment(self) -> None:
+        self._begin()
         self._require("awaiting_answer", "awaiting_approval", "researcher_turn")
+        self._log("action", name="next")
         self._close_moment("advanced_by_researcher")
         self._open_moment()
 
     def set_mode(self, mode: str) -> None:
+        self._begin()
         self._require("awaiting_answer", "awaiting_approval", "researcher_turn")
         interview = self.interview
         if mode == interview.mode:
             return
+        self._log("action", name="mode", mode=mode)
         self._log("mode_changed", before=interview.mode, after=mode)
         unsaid = interview.pending_text or interview.suggestion_text
         kind = interview.pending_kind or "followup"
@@ -132,15 +160,23 @@ class InterviewEngine:
             self._deliver(unsaid, kind)
 
     def end(self) -> None:
+        self._begin()
         self._require("awaiting_answer", "awaiting_approval", "researcher_turn")
+        self._log("action", name="end")
         self._close_moment("ended_by_researcher")
         self._finish("ended_by_researcher")
 
     # --- timing ------------------------------------------------------------
 
+    def _begin(self) -> None:
+        self._at = self.clock.now()
+
+    def _now(self) -> datetime:
+        return self._at or self.clock.now()
+
     def elapsed_seconds(self) -> float:
         interview = self.interview
-        end = interview.finished_at or self.clock.now()
+        end = interview.finished_at or self._now()
         return (as_utc(end) - as_utc(interview.started_at)).total_seconds()
 
     def remaining_seconds(self) -> float:
@@ -150,11 +186,12 @@ class InterviewEngine:
         started = self.interview.moment_started_at
         if started is None:
             return 0.0
-        return (as_utc(self.clock.now()) - as_utc(started)).total_seconds()
+        return (as_utc(self._now()) - as_utc(started)).total_seconds()
 
     @property
     def moments(self) -> list[Moment]:
         if self._moments is None:
+            assert self.db is not None
             stmt = (
                 select(Moment)
                 .where(
@@ -230,7 +267,7 @@ class InterviewEngine:
 
         moment = self.moments[interview.moment_index]
         interview.followups_used = 0
-        interview.moment_started_at = self.clock.now()
+        interview.moment_started_at = self._now()
         interview.moment_allowance_seconds = harness.moment_allowance(
             remaining, len(self.moments) - interview.moment_index
         )
@@ -286,7 +323,7 @@ class InterviewEngine:
         skipped = [m.id for m in self.moments[interview.moment_index :]]
         self._clear_unsaid()
         interview.state = "finished"
-        interview.finished_at = self.clock.now()
+        interview.finished_at = self._now()
         interview.finished_reason = reason
         self._log(
             "finished",
@@ -313,7 +350,7 @@ class InterviewEngine:
                 speaker=speaker,
                 text=text,
                 moment_id=moment.id if moment else None,
-                created_at=self.clock.now(),
+                created_at=self._now(),
             )
         )
 
@@ -323,6 +360,6 @@ class InterviewEngine:
                 position=len(self.interview.events),
                 type=type_,
                 detail=detail,
-                created_at=self.clock.now(),
+                created_at=self._now(),
             )
         )

@@ -193,3 +193,27 @@ export const addCoding = (interviewId: string, turnPosition: number, codeId: str
 
 export const codingsCsvUrl = (interviewId: string) =>
   `${BASE_URL}/interviews/${interviewId}/codings.csv`;
+
+export type InterviewEvent = {
+  position: number;
+  type: string;
+  detail: Record<string, unknown>;
+  created_at: string;
+};
+
+export type ReplayResult = {
+  matches: boolean;
+  recorded_events: number;
+  replayed_events: number;
+  first_difference: {
+    position: number;
+    recorded: { type: string; detail: Record<string, unknown> } | null;
+    replayed: { type: string; detail: Record<string, unknown> } | null;
+  } | null;
+};
+
+export const getInterviewEvents = (id: string) =>
+  request<InterviewEvent[]>(`/interviews/${id}/events`);
+
+export const replayInterview = (id: string) =>
+  sendJson<ReplayResult>("POST", `/interviews/${id}/replay`);
